@@ -11,8 +11,8 @@ from sklearn.preprocessing import StandardScaler
 from src.validation import evaluate_predictions, get_splitter
 
 
-def run_experiments(df, target_col="target", group_col="customer_id", n_splits=5):
-    ignore_cols = {group_col, "cutoff_date", target_col}
+def run_experiments(df, target_col="target", group_col="ID", n_splits=5):
+    ignore_cols = {"ID", target_col}
     feature_cols = [
         c for c in df.columns
         if c not in ignore_cols and pd.api.types.is_numeric_dtype(df[c])
@@ -20,13 +20,14 @@ def run_experiments(df, target_col="target", group_col="customer_id", n_splits=5
     X = df[feature_cols]
     y = df[target_col].astype(int).values
 
-    splitter, groups = get_splitter(df, group_col=group_col, n_splits=n_splits)
+    # Each row in customer-level tables is a unique ID, so StratifiedKFold fits cleanly
+    splitter, groups = get_splitter(df, group_col=None, n_splits=n_splits)
 
     base_models = {
         "logreg": Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
             ("scaler", StandardScaler()),
-            ("clf", LogisticRegression(C=1.0, max_iter=1000)),
+            ("clf", LogisticRegression(C=0.5, max_iter=1000)),
         ]),
         "hist_gbdt": Pipeline([
             ("imputer", SimpleImputer(strategy="median")),
@@ -34,7 +35,8 @@ def run_experiments(df, target_col="target", group_col="customer_id", n_splits=5
                 learning_rate=0.05,
                 max_iter=300,
                 max_leaf_nodes=31,
-                min_samples_leaf=20,
+                min_samples_leaf=25,
+                l2_regularization=1.0,
                 random_state=42,
             )),
         ]),
@@ -45,7 +47,7 @@ def run_experiments(df, target_col="target", group_col="customer_id", n_splits=5
 
     for name, est in base_models.items():
         oof = np.zeros(len(df), dtype=float)
-        for tr_idx, va_idx in (splitter.split(X, y, groups) if groups is not None else splitter.split(X, y)):
+        for tr_idx, va_idx in splitter.split(X, y):
             model = clone(est)
             model.fit(X.iloc[tr_idx], y[tr_idx])
             oof[va_idx] = model.predict_proba(X.iloc[va_idx])[:, 1]
@@ -55,7 +57,7 @@ def run_experiments(df, target_col="target", group_col="customer_id", n_splits=5
 
         for cal_method in ("sigmoid", "isotonic"):
             cal_oof = np.zeros(len(df), dtype=float)
-            for tr_idx, va_idx in (splitter.split(X, y, groups) if groups is not None else splitter.split(X, y)):
+            for tr_idx, va_idx in splitter.split(X, y):
                 cal_model = CalibratedClassifierCV(estimator=clone(est), method=cal_method, cv=3)
                 cal_model.fit(X.iloc[tr_idx], y[tr_idx])
                 cal_oof[va_idx] = cal_model.predict_proba(X.iloc[va_idx])[:, 1]
