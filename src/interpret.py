@@ -2,7 +2,6 @@ import numpy as np
 import pandas as pd
 from sklearn.inspection import permutation_importance
 
-
 def compute_permutation_importance(estimator, X_val, y_val, feature_cols, n_repeats=10, random_state=42):
     """Rank features by impact on negative log loss (higher importance = bigger loss drop when shuffled)."""
     res = permutation_importance(
